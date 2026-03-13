@@ -242,6 +242,56 @@ export class NodeLoader{
 		// }
 	}
 
+	async countTotalPoints(hierarchyPath){
+
+		let bytesPerNode = 22;
+		let total = 0;
+
+		// Parcourt récursivement tous les chunks via les byte ranges des proxys
+		let processChunk = async (byteOffset, byteSize) => {
+			let first = byteOffset;
+			let last = byteOffset + byteSize - 1n;
+
+			let response = await fetch(hierarchyPath, {
+				headers: {
+					'content-type': 'multipart/byteranges',
+					'Range': `bytes=${first}-${last}`,
+				},
+			});
+			let buffer = await response.arrayBuffer();
+			let view = new DataView(buffer);
+			let numNodes = buffer.byteLength / bytesPerNode;
+
+			let proxies = [];
+
+			for(let i = 0; i < numNodes; i++){
+				let type      = view.getUint8(i * bytesPerNode + 0);
+				let numPoints = view.getUint32(i * bytesPerNode + 2, true);
+				let byteOff   = view.getBigInt64(i * bytesPerNode + 6, true);
+				let byteS     = view.getBigInt64(i * bytesPerNode + 14, true);
+
+				if(type === 2){
+					// proxy : pointe vers un sous-chunk à charger
+					proxies.push({byteOffset: byteOff, byteSize: byteS});
+				} else if(byteS > 0n){
+					total += numPoints;
+				}
+			}
+
+			// Charger tous les sous-chunks en parallèle
+			await Promise.all(proxies.map(p => processChunk(p.byteOffset, p.byteSize)));
+		};
+
+		// Démarrer depuis le premier chunk (offset 0, taille = firstChunkSize)
+		// On fetch sans Range pour récupérer tout le fichier si nécessaire,
+		// mais on utilise le même mécanisme que loadHierarchy : on commence par le root.
+		// Le root proxy a hierarchyByteOffset=0 et hierarchyByteSize=firstChunkSize.
+		// On passe ces valeurs depuis load().
+		await processChunk(this._rootHierarchyByteOffset, this._rootHierarchyByteSize);
+
+		return total;
+	}
+
 	async loadHierarchy(node){
 
 		let {hierarchyByteOffset, hierarchyByteSize} = node;
@@ -432,6 +482,14 @@ export class OctreeLoader{
 		root.byteOffset = 0;
 
 		octree.root = root;
+
+		let hierarchyPath = url + "/../hierarchy.bin";
+		loader._rootHierarchyByteOffset = root.hierarchyByteOffset;
+		loader._rootHierarchyByteSize = root.hierarchyByteSize;
+		loader.countTotalPoints(hierarchyPath).then(total => {
+			octree.numPoints = total;
+			console.log(`[Potree] Total points (full hierarchy): ${total.toLocaleString()}`);
+		});
 
 		loader.load(root);
 

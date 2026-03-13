@@ -209,6 +209,9 @@ export class PointCloudOctreeGeometryNode extends PointCloudTreeNode{
 				nodes[name] = currentNode;
 			}
 
+			let totalPoints = node.numPoints + decoded.reduce((sum, d) => sum + d.numPoints, 0);
+			console.log(`totalPoints: ${totalPoints}`);
+
 			let duration = performance.now() - tStart;
 			if(duration > 5){
 				let msg = `duration: ${duration}ms, numNodes: ${decoded.length}`;
